@@ -1,14 +1,13 @@
-// Server-side event rules: mode, period, validation and the uniform draw.
+// Server-side event rules: period, validation and the uniform draw.
 // Everything that depends on time, randomness or data can be injected for tests.
 import { blessings as BLESSINGS } from "@/data/blessings";
 import { findHope } from "@/data/hopes";
 import { songs as SONGS } from "@/data/songs";
-import { normalizeName, type EventMode, type EventPhase, type EventState, type Song, type Ticket } from "./types";
+import { eventAccess, normalizeName, type EventPhase, type EventState, type Song, type Ticket } from "./types";
 
-/** 2027-01-01 00:00 KST (= 2026-12-31T15:00:00Z) */
-export const OPENS_AT = Date.parse("2027-01-01T00:00:00+09:00");
-/** 2027-01-02 00:00 KST (= 2027-01-01T15:00:00Z) */
-export const CLOSES_AT = Date.parse("2027-01-02T00:00:00+09:00");
+/** Public window in Korea, inclusive start and exclusive end. */
+export const OPENS_AT = Date.parse("2026-12-31T20:00:00+09:00");
+export const CLOSES_AT = Date.parse("2027-01-01T20:00:00+09:00");
 
 /** A request body larger than this cannot hold a valid name. */
 const MAX_BODY_BYTES = 4096;
@@ -28,27 +27,20 @@ export const secureRandomInt: RandomInt = (maxExclusive) => {
   return sample[0]! % maxExclusive;
 };
 
-/** Only an explicit `live` enables the date window. Anything else (including unset) is test. */
-export function resolveMode(value: string | undefined = process.env.EVENT_MODE): EventMode {
-  return value?.trim().toLowerCase() === "live" ? "live" : "test";
-}
-
-export function phaseAt(mode: EventMode, now: number): EventPhase {
-  if (mode === "test") return "open";
+export function phaseAt(now: number): EventPhase {
   if (now < OPENS_AT) return "waiting";
   if (now < CLOSES_AT) return "open";
   return "closed";
 }
 
 export function eventState(
-  mode: EventMode,
   now: number,
   songs: readonly Song[] = SONGS,
   blessings: readonly string[] = BLESSINGS,
 ): EventState {
   return {
-    mode,
-    phase: phaseAt(mode, now),
+    mode: "live",
+    phase: phaseAt(now),
     opensAt: OPENS_AT,
     closesAt: CLOSES_AT,
     now,
@@ -128,10 +120,9 @@ export function parseIndexParam(value: string | null): number | undefined {
 }
 
 // ---------------------------------------------------------------------------
-// HTTP handlers. The route files call these with the real clock and env.
+// HTTP handlers. The route files call these with the server clock.
 
 export interface HandlerOptions {
-  mode?: EventMode;
   now?: number;
   random?: RandomInt;
   songs?: readonly Song[];
@@ -149,9 +140,8 @@ export function methodNotAllowed(allow: "GET" | "POST"): Response {
 }
 
 export function handleEvent(options: HandlerOptions = {}): Response {
-  const mode = options.mode ?? resolveMode();
   const now = options.now ?? Date.now();
-  return json(eventState(mode, now, options.songs, options.blessings));
+  return json(eventState(now, options.songs, options.blessings));
 }
 
 async function readBody(request: Request): Promise<{ name: unknown; hope: unknown } | null> {
@@ -175,16 +165,14 @@ async function readBody(request: Request): Promise<{ name: unknown; hope: unknow
 
 export async function handleDraw(request: Request, options: HandlerOptions = {}): Promise<Response> {
   if (request.method !== "POST") return methodNotAllowed("POST");
-  const mode = options.mode ?? resolveMode();
-  const now = options.now ?? Date.now();
-  const phase = phaseAt(mode, now);
-  if (phase !== "open") {
-    return json({ error: "지금은 복주머니를 열 수 없어요.", phase }, 403);
-  }
   const body = await readBody(request);
   const name = normalizeName(body?.name);
   if (!name) {
     return json({ error: "이름 또는 별명을 1~24자로 입력해 주세요." }, 400);
+  }
+  const { mode, phase } = eventAccess(phaseAt(options.now ?? Date.now()), name);
+  if (phase !== "open") {
+    return json({ error: "지금은 복주머니를 열 수 없어요.", phase }, 403);
   }
   // The #1 wish is optional; when given it must be one of the listed ones.
   const hope = body?.hope === undefined || body.hope === null ? undefined : findHope(body.hope);

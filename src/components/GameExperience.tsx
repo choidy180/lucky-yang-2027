@@ -18,7 +18,7 @@ import { findHope, type HopeKey } from "@/data/hopes";
 import { prefersReducedMotion, wait } from "@/lib/motion";
 import { readLastDraw, rememberDraw, validateDraw } from "@/lib/storage";
 import { saveTicket } from "@/lib/ticket";
-import { NAME_MAX_LENGTH, normalizeName, type EventState, type Song, type StoredDraw, type Ticket } from "@/lib/types";
+import { NAME_MAX_LENGTH, eventAccess, normalizeName, type EventState, type Song, type StoredDraw, type Ticket } from "@/lib/types";
 import { DESKTOP, MOBILE, colors } from "@/styles/global";
 import { Dock, SpeechBubble } from "./DialogBox";
 import HopePicker from "./HopePicker";
@@ -236,7 +236,7 @@ const BubbleStep = styled.div<{ $noTail?: boolean }>`
   form {
     width: min(560px, 100%);
   }
-  /* one row on every screen (input 160px+, "확인 ▶"); only the long closed/waiting labels wrap */
+  /* Keep the input and submit button on one row. */
   form > div > button {
     flex: none;
   }
@@ -391,8 +391,10 @@ export default function GameExperience() {
   const focusSeq = useRef(0);
 
   const state = status.kind === "ready" ? status.state : null;
-  const phase = state?.phase;
-  const mode = state?.mode;
+  const cleanName = normalizeName(name);
+  const access = state && eventAccess(state.phase, cleanName);
+  const phase = access?.phase;
+  const mode = access?.mode;
 
   const requestFocus = useCallback((target: FocusTarget) => {
     focusSeq.current += 1;
@@ -653,9 +655,9 @@ export default function GameExperience() {
     void refresh();
   }, [refresh]);
 
-  // Outside the open window: close the player and go back to the name step.
+  // Only reset a visitor who no longer has access, even when the public window changes.
   useEffect(() => {
-    if (!state || state.phase === "open") return;
+    if (!phase || phase === "open") return;
     setModal(null);
     if (stepRef.current !== "name") {
       goStep("name");
@@ -663,11 +665,11 @@ export default function GameExperience() {
       engineRef.current?.setBag("hidden");
       engineRef.current?.setMood("idle");
     }
-  }, [state, goStep, showTicket]);
+  }, [phase, goStep, showTicket]);
 
-  // Live mode: re-check once at the next boundary, never per second.
+  // Keep the public schedule current even if the visitor is trying out a test name.
   useEffect(() => {
-    if (!state || state.mode !== "live" || state.phase === "closed") return;
+    if (!state || state.phase === "closed") return;
     const boundary = state.phase === "waiting" ? state.opensAt : state.closesAt;
     const delay = Math.min(MAX_TIMEOUT, Math.max(100, boundary - state.now + 50));
     const timer = setTimeout(() => void refresh(), delay);
@@ -676,7 +678,7 @@ export default function GameExperience() {
 
   useEffect(() => {
     const recheck = () => {
-      if (document.visibilityState === "visible" && stateRef.current?.mode === "live") void refresh();
+      if (document.visibilityState === "visible") void refresh();
     };
     const onPageShow = (event: PageTransitionEvent) => {
       if (event.persisted) recheck();
@@ -694,14 +696,16 @@ export default function GameExperience() {
   const submitName = useCallback(async () => {
     if (busyRef.current || !introDoneRef.current) return;
     const current = stateRef.current;
-    if (!current || current.phase !== "open") return;
+    if (!current) return;
     const cleanName = normalizeName(nameRef.current);
     if (!cleanName) {
       requestFocus("input");
       return;
     }
-    if (current.mode === "live") {
-      const stored = ticketRef.current ?? readLastDraw("live", current);
+    const { mode, phase } = eventAccess(current.phase, cleanName);
+    if (phase !== "open") return;
+    if (mode === "live") {
+      const stored = readLastDraw("live", current);
       if (stored) {
         // One ticket per browser in live mode: confirm the window is still open, then show it again.
         busyRef.current = true;
@@ -774,6 +778,7 @@ export default function GameExperience() {
 
   const changeName = () => {
     if (busyRef.current) return;
+    showTicket(null);
     goStep("name");
     engineRef.current?.setBag("hidden");
     requestFocus("input");
@@ -782,14 +787,14 @@ export default function GameExperience() {
   // --- bag --------------------------------------------------------------------
 
   const openBag = useCallback(async (hopeKey: HopeKey) => {
-    if (busyRef.current || !introDoneRef.current) return;
+    if (busyRef.current || !introDoneRef.current || stepRef.current !== "bag") return;
     const current = stateRef.current;
-    if (!current || current.phase !== "open") return;
     const cleanName = normalizeName(nameRef.current);
-    if (!cleanName) return;
-    if (current.mode === "live" && ticketRef.current) return;
+    if (!current || !cleanName) return;
+    const { mode, phase } = eventAccess(current.phase, cleanName);
+    if (phase !== "open" || (mode === "live" && ticketRef.current)) return;
+    const stillOpen = () => mode === "test" || stateRef.current?.phase === "open";
     const engine = engineRef.current;
-    const wasResult = stepRef.current === "result";
 
     busyRef.current = true;
     setBusy(true);
@@ -797,7 +802,7 @@ export default function GameExperience() {
     engine?.setMood("idle");
     engine?.setBag("shake");
     try {
-      const previous: StoredDraw | null = current.mode === "test" ? (ticketRef.current ?? readLastDraw("test", current)) : null;
+      const previous: StoredDraw | null = mode === "test" ? (ticketRef.current ?? readLastDraw("test", current)) : null;
       const query = previous ? `?${new URLSearchParams({ song: String(previous.songIndex), wish: String(previous.blessingIndex) })}` : "";
       const [res] = await Promise.all([
         fetch(`/api/draw${query}`, {
@@ -808,6 +813,7 @@ export default function GameExperience() {
         }),
         wait(reducedRef.current ? 0 : SHAKE_MS),
       ]);
+      if (!stillOpen()) return;
       if (res.status === 403) {
         engine?.setBag("idle");
         await refresh();
@@ -816,21 +822,19 @@ export default function GameExperience() {
       if (!res.ok) throw new Error(`draw ${res.status}`);
       const data: unknown = await res.json();
       if (!isTicket(data, current)) throw new Error("unexpected draw response");
-      rememberDraw(current.mode, data);
+      rememberDraw(mode, data);
+      if (!stillOpen()) return;
       engine?.setBag("open");
       engine?.setMood("happy");
       sfx(playOpen);
       await wait(reducedRef.current ? 0 : REVEAL_MS);
+      if (!stillOpen()) return;
       showTicket(data);
       goStep("result");
       requestFocus("song");
     } catch {
-      if (wasResult) {
-        engine?.showOpenedBag();
-        engine?.setMood("happy");
-      } else {
-        engine?.setBag("idle");
-      }
+      if (!stillOpen()) return;
+      engine?.setBag("idle");
       setHope(null);
       notify("복주머니를 열지 못했어요. 한 번 더 눌러 주세요.");
     } finally {
@@ -861,7 +865,7 @@ export default function GameExperience() {
     event.currentTarget.focus();
     const current = ticketRef.current;
     if (!current) return;
-    if (stateRef.current?.phase !== "open") {
+    if (phase !== "open") {
       notify("이벤트가 열리는 동안 들을 수 있어요.");
       return;
     }
@@ -892,25 +896,17 @@ export default function GameExperience() {
   // --- derived ------------------------------------------------------------------
 
   const introDone = introStage === "done";
-  const validName = normalizeName(name) !== null;
-  const canDraw = introDone && phase === "open" && !busy && validName;
-  const cleanName = normalizeName(name) ?? "";
+  const canDraw = introDone && phase === "open" && !busy && cleanName !== null;
 
   let line: string;
   if (step === "bag") line = `${cleanName}! 좋은 이름이다양.\n내년에 가장 바라는 1순위 소망은 뭐야?`;
   else if (status.kind === "loading") line = "복주머니를 준비하고 있어…";
   else if (status.kind === "error") line = "앗, 서버에 연결하지 못했어.\n잠시 후에 다시 연결해 줘.";
-  else if (phase === "waiting") line = "복주머니는 2027년 1월 1일에 열려양.\n그때 꼭 다시 와 줘!";
+  else if (phase === "waiting") line = "12월 31일 오후 8시에 열려양.\n그때 꼭 다시 와 줘!";
   else if (phase === "closed") line = "올해의 복주머니는 마감됐어양.\n내년에 또 만나!";
   else line = "어떤 이름으로 불러줄꺼양?";
 
-  const submitLabel = busy
-    ? "확인하는 중…"
-    : phase === "waiting"
-      ? "2027년 1월 1일에 열려요"
-      : phase === "closed"
-        ? "올해의 복주머니가 마감됐어요"
-        : "확인 ▶";
+  const submitLabel = busy ? "확인하는 중…" : phase === "waiting" ? "시작 전" : phase === "closed" ? "마감" : "확인 ▶";
 
   let note: ReactNode;
   if (status.kind === "error")
@@ -922,8 +918,8 @@ export default function GameExperience() {
         </button>
       </>
     );
-  else if (phase === "open") note = mode === "test" ? "TEST MODE · 지금은 여러 번 열 수 있어요." : "한국시간 1월 1일, 단 하루 열려요.";
-  else if (phase) note = "이벤트 기간 · 2027년 1월 1일 00:00–24:00 (한국시간)";
+  else if (mode === "test") note = "TEST MODE · 지금은 여러 번 열 수 있어요.";
+  else if (phase) note = "2026.12.31 20:00 ~ 2027.01.01 20:00 (한국시간)";
   else note = " ";
 
   return (
@@ -1040,7 +1036,6 @@ export default function GameExperience() {
                     placeholder="불리고 싶은 이름"
                     aria-describedby="modeNote"
                     readOnly={busy}
-                    disabled={state !== null && phase !== "open"}
                   />
                   <PixelButton type="submit" disabled={!canDraw}>
                     {submitLabel}

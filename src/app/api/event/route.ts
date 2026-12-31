@@ -1,6 +1,6 @@
 import { handleEvent, methodNotAllowed } from "@/lib/event";
 
-// The answer depends on the current time and EVENT_MODE, so never prerender or cache it.
+// Always return the public window using the current server time.
 export const dynamic = "force-dynamic";
 
 export function GET(): Response {

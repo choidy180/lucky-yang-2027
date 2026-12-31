@@ -38,24 +38,15 @@ npm run build
 npm start          # http://localhost:3027 (프로덕션 서버)
 ```
 
-처음 실행하면 **테스트 모드**라서 날짜와 상관없이 바로 참여하고 여러 번 다시 뽑을 수 있습니다.
+## 복주머니 참여 시간
 
-## 테스트 / 정식 모드 전환
+**한국시간 2026년 12월 31일 오후 8시부터 2027년 1월 1일 오후 8시 직전까지** 24시간 동안 복주머니를 열 수 있습니다. 시작 시각부터 참여할 수 있고 마감 시각부터는 열 수 없습니다. 서버 시각을 기준으로 `GET /api/event`에서 공개 일정을 알려 주고 `POST /api/draw`에서 참여 가능 여부를 확인합니다.
 
-`.env.example`을 `.env.local`로 복사해 `EVENT_MODE`를 바꾼 뒤 서버를 다시 시작합니다. 값이 없거나 `live`가 아니면 항상 `test`입니다.
+일반 참여자는 같은 브라우저에서 기간 중 다시 참여하면 처음 받은 곡과 덕담을 봅니다. 결과는 이름을 제외하고 브라우저에 저장하며, 기기 간에 동기화하지 않습니다.
 
-| 값 | 동작 |
-|---|---|
-| `EVENT_MODE=test` (기본) | 언제든 열림. 다시 뽑기는 직전 곡·덕담을 각각 제외합니다. |
-| `EVENT_MODE=live` | 2027-01-01 00:00 ~ 2027-01-02 00:00 **한국시간**(UTC 2026-12-31T15:00Z ~ 2027-01-01T15:00Z)에만 열림. 그 전은 대기, 이후는 마감. 같은 브라우저에서는 처음 받은 곡·덕담을 다시 보여 줍니다. |
+### 이름으로 테스트하기
 
-PowerShell에서 한 번만 정식 모드로 띄우려면:
-
-```powershell
-$env:EVENT_MODE='live'; npm start
-```
-
-모드는 서버에서만 읽고 `GET /api/event` 응답으로 화면에 전달됩니다. 정식 모드의 “1회”는 같은 브라우저 저장소 기준 UX이며 로그인·IP·기기 간 동기화는 하지 않습니다.
+이름 입력란은 기간 밖에도 사용할 수 있습니다. 앞뒤 공백을 제외한 이름이 정확히 `테스트`이면 누구나 언제든 복주머니를 열고 `다른 소망 고르기`로 재추첨할 수 있습니다. 테스트 결과는 일반 참여 기록과 따로 저장합니다. 이름을 바꾸면 일반 참여 시간이 다시 적용됩니다.
 
 ## 곡·덕담 수정
 
@@ -70,7 +61,7 @@ $env:EVENT_MODE='live'; npm start
 ```text
 src/app/layout.tsx            한국어 문서, 메타데이터·viewport, 픽셀 글꼴(next/font/local), styled-components 레지스트리
 src/app/page.tsx              서버 컴포넌트 진입점
-src/app/api/event/route.ts    GET  현재 모드·기간·서버 시각·곡 메타데이터
+src/app/api/event/route.ts    GET  공개 일정·현재 상태·서버 시각·곡 메타데이터
 src/app/api/draw/route.ts     POST 이름 검증 + 균등 추첨 (테스트 재추첨은 ?song=&wish=)
 src/app/s/page.tsx            친구가 받은 공유 링크 페이지(곡별 미리보기 제목, 검색 제외)
 src/lib/share.ts              공유 링크 만들기/읽기(쿼리 검증, # 메모 인코딩)
@@ -81,7 +72,8 @@ src/game/world.ts             양떼 110마리 시뮬레이션·탭 판정, 초�
 src/game/engine.ts            캔버스·애니메이션 루프·인트로 진행·복주머니 클릭 영역
 src/game/sfx.ts               Web Audio 합성 효과음(“띠링!”, 복주머니 열림, 흰 양 “뿅”)
 src/components/               GameExperience(흐름) · Narration(가운데 모달 나레이션) · HopePicker(소망) · TitleBanner · DialogBox(대화창·말풍선) · ResultWindow · ShareDialog · SharedSong(공유 페이지) · PlayerDialog · HelpDialog · Modal · pixel(UI 프리미티브)
-src/lib/event.ts              모드/기간 판정, 이름 검증, Web Crypto 균등 추첨, 핸들러(시각·난수 주입 가능)
+src/lib/event.ts              기간 판정, Web Crypto 균등 추첨, 핸들러(시각·난수 주입 가능)
+src/lib/types.ts              공통 타입, 이름 검증과 테스트 모드 판정
 src/lib/ticket.ts             픽셀 티켓 레이아웃(실측 줄바꿈)과 PNG 저장
 src/lib/storage.ts            모드별 마지막 결과(이름 제외) · 구버전 v1 키 호환 · 저장소 차단 시 메모리
 src/fonts/                    Galmuri11 / Galmuri11 Bold (SIL OFL 1.1, OFL-Galmuri.md)

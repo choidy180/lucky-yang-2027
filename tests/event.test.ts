@@ -9,10 +9,9 @@ import {
   parseIndexParam,
   phaseAt,
   pickIndex,
-  resolveMode,
   secureRandomInt,
 } from "@/lib/event";
-import { NAME_MAX_LENGTH, normalizeName } from "@/lib/types";
+import { NAME_MAX_LENGTH, eventAccess, normalizeName } from "@/lib/types";
 
 describe("data", () => {
   it("has 27 songs and 27 blessings → 729 first-draw combinations", () => {
@@ -34,27 +33,21 @@ describe("data", () => {
   });
 });
 
-describe("mode and period", () => {
-  it("defaults to test and only an explicit live enables the window", () => {
-    expect(resolveMode(undefined)).toBe("test");
-    expect(resolveMode("")).toBe("test");
-    expect(resolveMode("production")).toBe("test");
-    expect(resolveMode("live")).toBe("live");
-    expect(resolveMode(" LIVE ")).toBe("live");
+describe("event window and name-specific access", () => {
+  it("opens for exactly 24 hours from 8 pm in Korea, independent of machine time zone", () => {
+    expect(OPENS_AT).toBe(Date.parse("2026-12-31T11:00:00Z"));
+    expect(CLOSES_AT).toBe(Date.parse("2027-01-01T11:00:00Z"));
+    expect(CLOSES_AT - OPENS_AT).toBe(24 * 60 * 60 * 1000);
+    expect(phaseAt(OPENS_AT - 1)).toBe("waiting");
+    expect(phaseAt(OPENS_AT)).toBe("open");
+    expect(phaseAt(CLOSES_AT - 1)).toBe("open");
+    expect(phaseAt(CLOSES_AT)).toBe("closed");
   });
 
-  it("matches both Korean midnights independent of the machine time zone", () => {
-    expect(OPENS_AT).toBe(Date.parse("2026-12-31T15:00:00Z"));
-    expect(CLOSES_AT).toBe(Date.parse("2027-01-01T15:00:00Z"));
-    expect(phaseAt("live", Date.parse("2026-12-31T23:59:59.999+09:00"))).toBe("waiting");
-    expect(phaseAt("live", Date.parse("2027-01-01T00:00:00+09:00"))).toBe("open");
-    expect(phaseAt("live", Date.parse("2027-01-01T23:59:59.999+09:00"))).toBe("open");
-    expect(phaseAt("live", Date.parse("2027-01-02T00:00:00+09:00"))).toBe("closed");
-  });
-
-  it("is always open in test mode", () => {
-    for (const now of [0, OPENS_AT - 1, OPENS_AT, CLOSES_AT, Date.parse("2030-01-01T00:00:00Z")]) {
-      expect(phaseAt("test", now)).toBe("open");
+  it.each(["waiting", "open", "closed"] as const)("only 테스트 overrides the %s phase", (phase) => {
+    expect(eventAccess(phase, normalizeName(" 테스트 "))).toEqual({ mode: "test", phase: "open" });
+    for (const name of [null, "다온", "test", "테스트양", "테 스트", "양테스트"]) {
+      expect(eventAccess(phase, name)).toEqual({ mode: "live", phase });
     }
   });
 });

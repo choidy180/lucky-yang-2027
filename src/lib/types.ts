@@ -45,3 +45,8 @@ export function normalizeName(value: unknown): string | null {
   const name = value.trim();
   return name.length >= 1 && name.length <= NAME_MAX_LENGTH ? name : null;
 }
+
+/** Only the exact normalized name overrides the public event window for this visitor. */
+export function eventAccess(phase: EventPhase, normalizedName: string | null): Pick<EventState, "mode" | "phase"> {
+  return normalizedName === "테스트" ? { mode: "test", phase: "open" } : { mode: "live", phase };
+}
